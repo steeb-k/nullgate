@@ -43,7 +43,7 @@ arc-swap = "1"
 gtk = { package = "gtk4", version = "0.11", features = ["v4_10"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_4"] }
 glib = "0.22"
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 
 # --- serialization ---
 serde = { version = "1", features = ["derive"] }
