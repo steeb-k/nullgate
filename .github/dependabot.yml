@@ -22,12 +22,6 @@ updates:
         patterns: ["*"]
         update-types: [minor, patch]
     ignore:
-      # 0.7.1 moves rustls-platform-verifier-android to 0.2.0, which no longer
-      # carries the AAR inside the crate. android/settings.gradle.kts reads the
-      # AAR from there, so the Android build fails on it while the Ubuntu check
-      # still passes. Drop this once the Gradle side gets the AAR another way.
-      - dependency-name: rustls-platform-verifier
-        versions: [">=0.7.1"]
       # iroh-docs takes the blob store and the gossip handle by type, so blobs
       # and gossip have to be the versions iroh-docs was built against. They
       # move together, by hand, when iroh-docs does. Patch releases are fine.
