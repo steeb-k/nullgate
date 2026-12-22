@@ -29,7 +29,9 @@ use iroh_docs::api::Doc;
 use iroh_docs::AuthorId;
 use iroh_gossip::api::{Event, GossipSender};
 use iroh_gossip::proto::TopicId;
-use rand::RngCore;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
+use rand::Rng;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc, oneshot, Mutex, Notify};
@@ -3736,7 +3738,7 @@ async fn settle_home_relay(
 /// A fresh random 16-byte invite nonce.
 fn new_nonce() -> Nonce {
     let mut n = [0u8; 16];
-    rand::rngs::OsRng.fill_bytes(&mut n);
+    UnwrapErr(SysRng).fill_bytes(&mut n);
     n
 }
 

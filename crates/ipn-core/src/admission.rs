@@ -15,9 +15,11 @@
 //! ends compute byte-identical values without a designated initiator.
 
 use anyhow::{bail, Context, Result};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use iroh::endpoint::Connection;
-use rand::RngCore;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
+use rand::Rng;
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
 
@@ -80,7 +82,7 @@ async fn run(
 
     // 1. Exchange fresh nonces.
     let mut na = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut na);
+    UnwrapErr(SysRng).fill_bytes(&mut na);
     send.write_all(&na).await.context("send nonce")?;
     let mut nb = [0u8; 32];
     recv.read_exact(&mut nb).await.context("recv nonce")?;
