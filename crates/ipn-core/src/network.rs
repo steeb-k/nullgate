@@ -17,7 +17,9 @@ use anyhow::{bail, Context, Result};
 use ed25519_dalek::SigningKey;
 use iroh::EndpointAddr;
 use hkdf::Hkdf;
-use rand::RngCore;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::net::Ipv4Addr;
@@ -36,7 +38,7 @@ pub struct NetworkSecret([u8; 32]);
 impl NetworkSecret {
     pub fn generate() -> Self {
         let mut b = [0u8; 32];
-        rand::rngs::OsRng.fill_bytes(&mut b);
+        UnwrapErr(SysRng).fill_bytes(&mut b);
         Self(b)
     }
 
@@ -168,7 +170,11 @@ impl Ticket {
 /// once when creating a network; back up the recovery code so the authority
 /// survives device loss; re-import on a new device.
 pub fn generate_originator_key() -> SigningKey {
-    SigningKey::generate(&mut rand::rngs::OsRng)
+    // What `SigningKey::generate` does, spelled out: ed25519-dalek 2 wants a
+    // rand_core 0.6 RNG, which rand 0.10 no longer provides.
+    let mut seed = [0u8; 32];
+    UnwrapErr(SysRng).fill_bytes(&mut seed);
+    SigningKey::from_bytes(&seed)
 }
 
 const RECOVERY_PREFIX: &str = "ngkey1";
@@ -213,6 +219,31 @@ mod tests {
         assert_ne!(s.psk(), s.network_id());
         assert_ne!(s.rendezvous(), s.docs_namespace_seed());
         assert_ne!(s.network_id(), s.docs_namespace_seed());
+    }
+
+    /// Pins the HKDF output. Every peer on a network derives these from the same
+    /// secret, so a dependency bump that changed them would split old and new
+    /// versions apart without any error.
+    #[test]
+    fn derived_keys_match_known_answers() {
+        let s = NetworkSecret::from_bytes([7u8; 32]);
+        let hex = |b: [u8; 32]| data_encoding::HEXLOWER.encode(&b);
+        assert_eq!(
+            hex(s.network_id()),
+            "6d880ac5b05daba25290293dec46837816627fcaefd514bef57c36fc00c483ee"
+        );
+        assert_eq!(
+            hex(s.psk()),
+            "851524304be7adf925883e6947c0cdcfcb14054215af6aed1bdf702553395a01"
+        );
+        assert_eq!(
+            hex(s.rendezvous()),
+            "30e8c0d71b7fe1e676962334e51eb1932047e234611d6b5daec7d6080f211a45"
+        );
+        assert_eq!(
+            hex(s.docs_namespace_seed()),
+            "e4cc8c74be1a2672038a5254e43bb77d70d2922e99db6caf2a3da284d59ab79c"
+        );
     }
 
     #[test]

@@ -54,11 +54,11 @@ data-encoding = "2"       # base32 for tickets / key strings
 # --- crypto / hashing ---
 ed25519-dalek = { version = "2", features = ["rand_core"] }
 blake3 = "1"
-hkdf = "0.12"
-hmac = "0.12"
-sha2 = "0.10"
+hkdf = "0.13"
+hmac = "0.13"
+sha2 = "0.11"
 subtle = "2"              # constant-time comparison
-rand = "0.8"
+rand = "0.10"
 
 # --- platform / fs ---
 directories = "5"
