@@ -28,6 +28,15 @@ updates:
       # still passes. Drop this once the Gradle side gets the AAR another way.
       - dependency-name: rustls-platform-verifier
         versions: [">=0.7.1"]
+      # iroh-docs takes the blob store and the gossip handle by type, so blobs
+      # and gossip have to be the versions iroh-docs was built against. They
+      # move together, by hand, when iroh-docs does. Patch releases are fine.
+      - dependency-name: iroh-blobs
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: iroh-gossip
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: iroh-docs
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
