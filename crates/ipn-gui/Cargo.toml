@@ -45,7 +45,7 @@ ksni = "0.3.5"
 winresource = "0.1"
 
 [target.'cfg(windows)'.dependencies]
-tauri-winrt-notification = "0.7.2"
+tauri-winrt-notification = "0.8.1"
 winreg = "0.56.0"
 # ShellExecuteEx "runas" elevation for restarting the daemon (no PowerShell), and
 # the named mutex/event single-instance guards (GApplication's D-Bus-based
