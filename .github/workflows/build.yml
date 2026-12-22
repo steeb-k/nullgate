@@ -57,7 +57,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libgtk-4-dev libadwaita-1-dev libdbus-1-dev pkg-config imagemagick
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: linux-release
       - name: Build and package
@@ -118,7 +118,7 @@ jobs:
             rpm -e nullgate
             test ! -e /usr/bin/nullgate-daemon
             test ! -e /etc/yum.repos.d/kznjk.repo'
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux
           path: |
@@ -152,7 +152,7 @@ jobs:
           docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist/arch-out:/out" archlinux:latest \
             bash /src/scripts/ci/arch-pkgbuild.sh "/src/dist/arch/nullgate-$VERSION.tar.gz"
           test -f "dist/arch-out/nullgate-$VERSION-1-x86_64.pkg.tar.zst"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arch
           path: dist/arch-out/nullgate-*-1-x86_64.pkg.tar.zst
@@ -172,7 +172,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.ref }}
-      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
@@ -194,7 +194,7 @@ jobs:
           fi
           test -d "$ANDROID_SDK_ROOT/ndk/$NDK_VERSION" || { echo "::error::NDK $NDK_VERSION is not installed and sdkmanager could not fetch it"; exit 1; }
           echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: android-release
       - name: Write the release keystore
@@ -234,7 +234,7 @@ jobs:
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           mkdir -p dist
           cp android/app/build/outputs/apk/release/app-release.apk "dist/nullgate-$version-android.apk"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android
           path: dist/nullgate-*-android.apk
@@ -281,7 +281,7 @@ jobs:
         with:
           path: .conda-gtk
           key: ${{ steps.conda-cache.outputs.cache-primary-key }}
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: macos-release
           cache-on-failure: true
@@ -327,7 +327,7 @@ jobs:
             xcrun stapler validate "$app"
             spctl -a -t exec -vv "$app"
           fi
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos
           path: dist/nullgate-*-macos-universal.tar.gz
@@ -456,7 +456,7 @@ jobs:
           if (-not (Test-Path "C:\Program Files\LLVM\bin\clang.exe")) { throw "no LLVM clang at C:\Program Files\LLVM (ring needs it for aarch64)" }
           rustup target add aarch64-pc-windows-msvc aarch64-pc-windows-gnullvm
 
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: windows-release
           cache-on-failure: true
@@ -518,7 +518,7 @@ jobs:
             if ($env:SIGN_WINDOWS -eq 'true' -and $sig.Status -ne 'Valid') { throw "$msi is not validly signed ($($sig.Status))" }
           }
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
           path: target/wix/nullgate-*-windows-*.msi
