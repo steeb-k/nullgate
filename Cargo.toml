@@ -58,7 +58,7 @@ hkdf = "0.12"
 hmac = "0.12"
 sha2 = "0.10"
 subtle = "2"              # constant-time comparison
-rand = "0.8"
+rand = "0.10"
 
 # --- platform / fs ---
 directories = "5"
