@@ -79,6 +79,35 @@ android {
     }
 }
 
+/**
+ * The version of `rustls-platform-verifier-android` in Cargo.lock. A ValueSource
+ * so Gradle's configuration cache notices when the lockfile changes.
+ */
+abstract class RustlsVersion : ValueSource<String, RustlsVersion.Params> {
+    interface Params : ValueSourceParameters {
+        val lockFile: RegularFileProperty
+    }
+
+    companion object {
+        const val CRATE_NAME = "rustls-platform-verifier-android"
+    }
+
+    override fun obtain(): String {
+        val lines = parameters.lockFile.get().asFile.readLines()
+        val nameIdx = lines.indexOfFirst { it.trim() == "name = \"$CRATE_NAME\"" }
+        val version = if (nameIdx < 0) null else lines.drop(nameIdx + 1)
+            .firstOrNull { it.trimStart().startsWith("version = ") }
+            ?.substringAfter('"', "")
+            ?.substringBefore('"', "")
+            ?.takeIf { it.isNotEmpty() }
+        return version ?: error("$CRATE_NAME not found in Cargo.lock")
+    }
+}
+
+val rustlsPlatformVerifierVersion = providers.of(RustlsVersion::class.java) {
+    parameters.lockFile.set(layout.projectDirectory.file("../../Cargo.lock"))
+}
+
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
@@ -102,9 +131,11 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     // Kotlin support class that the Rust rustls-platform-verifier calls back into
-    // for Android trust-store validation (iroh relay TLS). Resolved from the
-    // local Maven repo wired up in settings.gradle.kts.
-    implementation("rustls:rustls-platform-verifier:0.1.1")
+    // for Android trust-store validation (iroh relay TLS). It comes from the
+    // rustls Maven repo wired up in settings.gradle.kts, at whatever version of
+    // `rustls-platform-verifier-android` Cargo.lock holds: the two halves have to
+    // match, or the Rust side calls into a class that is not the one it expects.
+    implementation("org.rustls:rustls-platform-verifier:${rustlsPlatformVerifierVersion.get()}")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.compose.ui:ui-tooling-preview")
