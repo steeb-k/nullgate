@@ -214,6 +214,21 @@ mod tests {
         assert_eq!(sas_emojis(&psk, &t_ab), sas_emojis(&psk, &t_ba));
     }
 
+    /// Pins the HMAC output, for the same reason the HKDF test in `network`
+    /// pins the derived keys: both ends of an admission must agree on it.
+    #[test]
+    fn tag_and_sas_match_known_answers() {
+        let t = transcript(&[1u8; 32], &[2u8; 32], &[3u8; 32], &[4u8; 32]);
+        assert_eq!(
+            data_encoding::HEXLOWER.encode(&tag(&[9u8; 32], &t)),
+            "eaf4547cc2f3845c4cffca73bbde2df333836db08dcce5e68e07257bedd43d7c"
+        );
+        assert_eq!(
+            sas_emojis(&[9u8; 32], &t),
+            ["☂\u{fe0f}", "🚀", "🍎", "🔨", "🔥", "🐰", "✏\u{fe0f}"]
+        );
+    }
+
     #[test]
     fn wrong_psk_yields_different_tag() {
         let t = transcript(&[1u8; 32], &[2u8; 32], &[3u8; 32], &[4u8; 32]);

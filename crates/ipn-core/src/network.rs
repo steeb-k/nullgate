@@ -215,6 +215,31 @@ mod tests {
         assert_ne!(s.network_id(), s.docs_namespace_seed());
     }
 
+    /// Pins the HKDF output. Every peer on a network derives these from the same
+    /// secret, so a dependency bump that changed them would split old and new
+    /// versions apart without any error.
+    #[test]
+    fn derived_keys_match_known_answers() {
+        let s = NetworkSecret::from_bytes([7u8; 32]);
+        let hex = |b: [u8; 32]| data_encoding::HEXLOWER.encode(&b);
+        assert_eq!(
+            hex(s.network_id()),
+            "6d880ac5b05daba25290293dec46837816627fcaefd514bef57c36fc00c483ee"
+        );
+        assert_eq!(
+            hex(s.psk()),
+            "851524304be7adf925883e6947c0cdcfcb14054215af6aed1bdf702553395a01"
+        );
+        assert_eq!(
+            hex(s.rendezvous()),
+            "30e8c0d71b7fe1e676962334e51eb1932047e234611d6b5daec7d6080f211a45"
+        );
+        assert_eq!(
+            hex(s.docs_namespace_seed()),
+            "e4cc8c74be1a2672038a5254e43bb77d70d2922e99db6caf2a3da284d59ab79c"
+        );
+    }
+
     #[test]
     fn different_secrets_derive_differently() {
         let a = NetworkSecret::from_bytes([1u8; 32]);
