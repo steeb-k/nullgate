@@ -22,7 +22,7 @@ anyhow.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
-uniffi = { version = "0.28", features = ["tokio"] }
+uniffi = { version = "0.33", features = ["tokio"] }
 
 # Route `tracing` to Logcat on Android so engine logs are visible via `adb
 # logcat`. Pulled in only for the android target.
@@ -43,7 +43,7 @@ jni = { version = "0.22", default-features = false }
 ndk-context = "0.1"
 
 [build-dependencies]
-uniffi = { version = "0.28", features = ["build"] }
+uniffi = { version = "0.33", features = ["build"] }
 
 # A tiny bin that runs UniFFI's binding generator (proc-macro mode reads the
 # compiled library's metadata). Invoked by the Gradle build to emit Kotlin.
