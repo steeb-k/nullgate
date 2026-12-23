@@ -213,7 +213,7 @@ traffic for a tracked flow. The toggle is an `AtomicBool` on the engine's `Inner
 per packet, never behind the async state mutex), persisted in `device_prefs.cbor`.
 
 ## Reliability: memory watchdog + presence-blip debounce + sleep/wake
-**Memory watchdog + the patched iroh (`pending_open_paths`, iroh#4390).** The daemon's memory
+**Memory watchdog + iroh's `pending_open_paths` bug (iroh#4390).** The daemon's memory
 used to blow up — 1–4 GB within 90 s of a start on Linux, a single ~80 GB allocation → `0xc0000409`
 on Windows — episodically, on some machines dozens of times a day, and every restart dropped every
 connection at once. The first diagnosis (0.2.3–0.7.0) blamed iroh's never-evicted per-remote
@@ -223,8 +223,8 @@ and nothing about it explains a doubling allocation reaching tens of GB in a min
 mechanism is iroh's `RemoteStateActor::pending_open_paths` retry queue
 ([iroh#4390](https://github.com/n0-computer/iroh/issues/4390), independently re-reported as
 [iroh#4509](https://github.com/n0-computer/iroh/issues/4509) whose recorded allocation sequence
-contains the exact 85,899,345,920-byte request from our Windows minidump; both still open upstream
-as of iroh 1.2.0, and the one fix PR, #4398, was closed unmerged):
+contains the exact 85,899,345,920-byte request from our Windows minidump; fixed upstream in iroh
+1.4.0 by PR #4551):
 when opening a QUIC multipath path to a candidate address fails with `MaxPathIdReached` (the
 connection already holds its 8 paths) or `RemoteCidsExhausted`, iroh queues the address and retries
 333 ms later **on every connection to that remote** — and each connection still at the cap re-queues
@@ -234,13 +234,13 @@ precondition is permanent; the trigger is a peer advertising addresses we cannot
 a v4-only host, the members' own `10.99.0.x` TUN addresses that iroh insists on advertising), which
 keeps the path-id budget pinned. The growth is CPU-bound rather than a leak, which is why it looked
 like 10–40 MB/s rather than a doubling, and why it never showed at default log levels — the requeue
-is a `trace!`. The fix is our patched iroh (root `Cargo.toml` `[patch.crates-io]` → the
-`steeb-k/iroh` fork, branch `nullgate-1.0.0`): the queue is deduplicated (an address is retried once
-per tick however many connections failed it) and capped at 64 distinct addresses, oldest evicted
-first, with unit tests in `remote_state.rs`. The watchdog (`ipn-daemon/src/watchdog.rs`) stays as a
+is a `trace!`. Through Nullgate 0.8.0 the fix was our own patched iroh (the `steeb-k/iroh` fork,
+branch `nullgate-1.0.0`), which deduplicated the queue and capped it at 64 addresses. iroh 1.4.0
+fixed it upstream by queuing an address only once, without a cap, and Nullgate now builds against
+iroh 1.7 from crates.io with no patch. The watchdog (`ipn-daemon/src/watchdog.rs`) stays as a
 backstop — RSS sampled every 30 s, past a limit (default 1024 MB; `NULLGATE_MEM_LIMIT_MB`,
 `NULLGATE_MEM_CHECK_SECS`; `0` disables) it notes the reason in the crash log and exits 92 so the
-service manager restarts it — but with the patch in place a trip is a bug report, not routine. The
+service manager restarts it — but with the fix in place a trip is a bug report, not routine. The
 reachable-only re-seed throttle (above) is kept for what it actually does — fewer dials to dead
 members — not for the cache-churn story it was originally credited with.
 

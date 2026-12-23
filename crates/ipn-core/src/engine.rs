@@ -2221,7 +2221,7 @@ async fn tick(inner: &Arc<Inner>) -> Result<()> {
     // propagation tight). The periodic self-heal only re-seeds members we believe
     // are **reachable** (a live mesh conn or a recent presence heartbeat): re-dialing
     // *unreachable* members on a timer is wasted dialing (it was once blamed for the
-    // watchdog restart loop, wrongly — that was iroh#4390, fixed in our iroh fork).
+    // watchdog restart loop, wrongly — that was iroh#4390, fixed in iroh 1.4).
     // A removed device still hears its ex-peers' heartbeats, so it stays in their
     // reachable set long enough to pull the Remove entry well inside the e2e windows.
     //
@@ -3458,7 +3458,7 @@ fn bootstrap_addr(id: &Id) -> Result<EndpointAddr> {
 /// - Otherwise, only the periodic self-heal re-seeds, and only **reachable** members
 ///   (a live mesh conn, or a fresh presence heartbeat per `is_fresh`). Re-dialing
 ///   *unreachable* members on a timer is wasted dialing (once blamed, wrongly, for
-///   the watchdog restart loop — that was iroh#4390, fixed in our iroh fork).
+///   the watchdog restart loop — that was iroh#4390, fixed in iroh 1.4).
 ///
 /// Pure (no clock, no I/O) so the policy is unit-tested directly.
 fn doc_reseed_targets(

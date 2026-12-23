@@ -155,28 +155,29 @@ added.
 - The iroh ecosystem crates (`iroh`, `iroh-docs`, `iroh-gossip`, `iroh-blobs`, `iroh-tickets`,
   `iroh-mdns-address-lookup`) are pinned **together** in the root `Cargo.toml` and must be
   bumped together — after a bump run `cargo tree -d` and confirm a single `iroh-base`.
-- **`iroh` is consumed from our patched fork**, not crates.io: `[patch.crates-io]` in the root
-  `Cargo.toml` points `iroh`, `iroh-base`, `iroh-relay` and `iroh-dns` at `steeb-k/iroh` branch
-  `nullgate-1.0.0` (the v1.0.0 tag plus the `pending_open_paths` fix, see the gotcha). All four must
-  be patched together — `iroh` reaches its siblings by `path`, so patching only `iroh` yields two
-  `iroh-base`s. On an iroh bump: rebase the fork branch onto the new tag (or drop the patch once
-  iroh#4390 is fixed upstream), then re-verify `cargo tree -d`.
+- **`iroh` comes from crates.io and must stay at 1.4 or later.** 1.0.0 to 1.3 have the
+  `pending_open_paths` bug (see the gotcha); until 0.8.0 we carried a fork (`steeb-k/iroh`, branch
+  `nullgate-1.0.0`) for it. Upstream fixed it in 1.4.0, so there is no `[patch.crates-io]` now.
+  `iroh-docs` 0.101 is the newest release and caps `iroh-blobs` at 0.103.x and `iroh-gossip` at
+  0.101, but accepts any `iroh` 1.x.
+- iroh 1.7's default features include `tls-ring-ml-kem`: hybrid post-quantum key exchange
+  between peers, negotiated only when both ends have it.
 - A member's signing key **is** its NodeId (ed25519); the originator master key is separate.
-- Verified iroh 1.0 API notes live in the maintainer's agent memory; when unsure, read the
-  cached crate source under `~/.cargo/registry/src/.../iroh-1.0.0` rather than guessing.
+- Verified iroh API notes live in the maintainer's agent memory; when unsure, read the
+  cached crate source under `~/.cargo/registry/src/.../iroh-<version>` rather than guessing.
 
 ## Gotchas
 - **The daemon's memory blow-ups were iroh's `pending_open_paths` fan-out, NOT the mapped-address
-  cache — and the fix lives in our iroh fork.** For 0.2.3–0.7.0 the watchdog restarts were blamed
+  cache — fixed upstream in iroh 1.4.0.** For 0.2.3–0.7.0 the watchdog restarts were blamed
   on iroh#4293 (never-evicted `AddrMap`). That map is per remote *node* and can't outgrow the roster;
   the real bug is iroh#4390 (`remote_state.rs`): a path-open that fails with `MaxPathIdReached` /
   `RemoteCidsExhausted` is re-queued once **per connection to the remote** and retried every 333 ms,
   so with ≥2 connections to a peer the queue multiplies every tick. Nullgate always has several
   (mesh + gossip + docs + blobs ALPNs), and peers' unroutable candidates (v6 on a v4-only host, the
   `10.99.0.x` TUN addresses) keep the 8-path budget pinned. It's CPU-bound, so it reads as 10–40
-  MB/s, and it is a `trace!`, so the log shows nothing. Upstream's PR #4398 was closed unmerged and
-  1.2.0 still has it. Our fork dedups + caps the queue (64). Don't remove the `[patch.crates-io]`
-  without checking iroh#4390 is closed, and don't re-explain a watchdog trip with #4293.
+  MB/s, and it is a `trace!`, so the log shows nothing. Upstream fixed it in 1.4.0 (PR #4551: an
+  address is queued once, no cap). Before that we carried a fork that deduped and capped the queue
+  at 64. Don't pin `iroh` below 1.4, and don't re-explain a watchdog trip with #4293.
 - **TUN needs privilege.** Tests and headless runs set `NULLGATE_DISABLE_TUN=1`; the engine honors
   it and skips creating a real interface. Always set it in automated tests.
 - **Two signing traps CI already dodges — don't "simplify" them away.** (1) Windows: the Azure OIDC
