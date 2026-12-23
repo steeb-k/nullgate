@@ -5,6 +5,8 @@ Pre-1.0; prereleases are tagged `v<version>-test<N>`.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-22
+
 ### Added
 - **Native Linux packages, with updates.** Every release now also carries a `.deb` (Debian 13+,
   Ubuntu 24.04+), an `.rpm` (Fedora 40+, openSUSE Tumbleweed) and an Arch package, and all three
@@ -26,6 +28,16 @@ Pre-1.0; prereleases are tagged `v<version>-test<N>`.
   check-update` and `nullgate-cli update` do the same from a terminal.
 
 ### Changed
+- **Dependencies brought up to date, and every open security advisory dealt with.** The larger
+  moves: `rand` 0.10 and `hkdf` 0.13 (with known-answer tests pinning the derived keys, so
+  existing networks keep working), `iroh-blobs` 0.103.1, `uniffi` 0.33, `maxminddb` 0.34, and
+  `rustls`, `rustls-webpki`, `webpki-roots` and `url` at patched releases. `maxminddb` 0.34 fixes
+  a crafted geolocation database being able to hang a lookup or exhaust memory
+  (RUSTSEC-2026-0712); that file is downloaded at runtime. cargo-deny passes again, so the release
+  gate does too.
+- **Android gets the rustls platform verifier from the rustls Maven repository** instead of a
+  copy bundled inside the Rust crate, which newer versions of the crate no longer ship.
+- Dependabot now opens weekly update pull requests for Cargo and GitHub Actions.
 - **`nullgatectl --update` verifies what it downloads** (Linux and macOS). The tarball is checked
   against the sha256 GitHub publishes for the release asset before it is unpacked, and nothing is
   installed on a mismatch or when no digest is listed. The daily update runs as root, so a
