@@ -43,7 +43,11 @@ check() {
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   # The engine's unit tests; TUN creation needs privilege a build has not got.
-  NULLGATE_DISABLE_TUN=1 cargo test --frozen --release -p ipn-core
+  # `--lib` on purpose. Without it cargo also builds the nine tests/*_e2e.rs
+  # programs, every test in which is #[ignore]d here anyway. Under the release
+  # profile (fat LTO, one codegen unit) each is a full link of the iroh stack, and
+  # several at once ran a 16 GB build machine out of memory.
+  NULLGATE_DISABLE_TUN=1 cargo test --frozen --release -p ipn-core --lib
 }
 
 package() {
