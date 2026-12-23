@@ -5,6 +5,8 @@ Pre-1.0; prereleases are tagged `v<version>-test<N>`.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-23
+
 ### Added
 - **Post-quantum key exchange between devices.** Connections between two devices on this version
   or later agree their keys with a hybrid of X25519 and ML-KEM, so traffic recorded today stays
@@ -15,6 +17,9 @@ Pre-1.0; prereleases are tagged `v<version>-test<N>`.
 - **iroh 1.0.0 to 1.7.0, from crates.io.** Nullgate carried its own patched copy of iroh for the
   runaway-memory bug ([iroh#4390](https://github.com/n0-computer/iroh/issues/4390)). iroh fixed
   that in 1.4.0, so the patched copy is gone and the build no longer takes any dependency from git.
+  Upgrade the devices on a network together: a device on this version and one on 0.8.0 or
+  earlier stay connected, but each logs a warning every 30 seconds while they exchange membership
+  data, and that exchange was not verified across the two versions.
 - **`nullgatectl` on Linux no longer depends on `PATH` to find the installed daemon.** It looks
   in `/usr/local/bin` first, so the update timer keeps working on a system whose service `PATH`
   leaves that directory out.
