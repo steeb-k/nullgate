@@ -20,12 +20,28 @@ Pre-1.0; prereleases are tagged `v<version>-test<N>`.
 - AppStream metadata, so software centers can describe Nullgate.
 
 ### Changed
+- **`nullgatectl --update` verifies what it downloads** (Linux and macOS). The tarball is checked
+  against the sha256 GitHub publishes for the release asset before it is unpacked, and nothing is
+  installed on a mismatch or when no digest is listed. The daily update runs as root, so a
+  truncated or tampered download no longer gets as far as the install directory.
 - `nullgatectl` refuses to install, update or uninstall a copy that a package manager installed,
   and says which command to use instead; `--status` shows who manages the install. The tray
   agent's autostart entry is now a shipped file rather than generated at install time, and it is
   inert if left behind after the app is removed.
 
 ### Fixed
+- **`nullgatectl --uninstall --purge` now removes the data it claims to.** It deleted two
+  directories the daemon never used and left the real one (root's data directory, keys included)
+  and the logs in place. The macOS script had the same mistake.
+- **The tray survives updates on Linux.** The daily auto-update left every tray agent running the
+  old binary until the next login; it now restarts the agent for each user who has one. A manual
+  update could also relaunch the agent with no display and report success; it now waits for the
+  old agent to exit, carries the display over, and only reports a start that happened.
+- `nullgatectl --uninstall` stops the tray agent instead of leaving it running without its binary.
+- Reinstalling with `--no-auto-update` or `--no-gui-autostart` now turns off the timer or autostart
+  entry a previous install enabled, instead of silently leaving it on.
+- `nullgatectl` no longer leaves a copy of the extracted release in the temp directory after every
+  network install or update.
 - **The Linux tray icon no longer goes missing for a whole session.** The tray agent starts at
   login and often got to the desktop's tray service before the shell had brought it up. It tried
   to register once, gave up, and kept running without an icon; since the agent is

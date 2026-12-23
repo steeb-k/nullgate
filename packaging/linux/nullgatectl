@@ -35,7 +35,17 @@ UNIT_DIR="/etc/systemd/system"
 AUTOSTART_DIR="/etc/xdg/autostart"
 APP_ID="io.github.steeb_k.Nullgate"
 
+# Matches the tray agent's command line and nothing else: `nullgate --agent`, with
+# or without a directory in front. Anchored so it can't hit an editor that has this
+# script open, or the `runuser … nullgate --agent` that launches it.
+AGENT_RE='(^|/)nullgate --agent$'
+
+# fetch_latest_tree fills these in. They are globals on purpose: the function used
+# to be called as `tree="$(fetch_latest_tree)"`, and a command substitution runs in
+# a subshell, so WORKDIR never reached this shell and the EXIT trap had nothing to
+# remove. Every network install or update left a full release tree behind in /tmp.
 WORKDIR=""
+TREE=""
 trap 'rm -rf "${WORKDIR:-}"' EXIT
 
 log()  { printf '%s\n' "nullgatectl: $*"; }
@@ -127,19 +137,50 @@ latest_version() {
     | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name": *"v?([^"]+)".*/\1/'
 }
 
-# Download + extract the latest release; echo the extracted tree root.
+# The sha256 GitHub recorded for the release asset whose download URL matches
+# $ASSET_RE, read from the releases API JSON on stdin. Each asset object lists
+# "digest" before "browser_download_url", so remember the last digest seen and
+# print it at the matching URL. A null or missing digest prints nothing.
+asset_sha256() {
+  # The pattern goes in through the environment: `awk -v` would chew its backslashes.
+  RE="$ASSET_RE" awk '
+    /"digest":/ {
+      d = ""
+      if (match($0, /sha256:[0-9a-f]+/)) d = substr($0, RSTART + 7, RLENGTH - 7)
+    }
+    /"browser_download_url":/ {
+      if ($0 ~ ENVIRON["RE"]) { print d; exit }
+      d = ""
+    }'
+}
+
+# Download + extract the latest release into $WORKDIR and set $TREE to the
+# extracted tree root. Call it directly, never in $(…): see the note on WORKDIR.
+#
+# The tarball is checked against the sha256 GitHub publishes for the asset before
+# anything is unpacked, and nothing is installed if they differ or if there is no
+# digest to check against. This runs as root from a daily timer, so a truncated or
+# swapped download must not get as far as /usr/local/bin. Note what it does and
+# doesn't prove: the digest comes from the GitHub API and the file from GitHub's
+# download host, so it catches corruption and a tampered download, not a release
+# that was itself replaced on GitHub.
 fetch_latest_tree() {
   have curl || die "curl is required"
-  local json url root
+  have sha256sum || die "sha256sum is required to verify the download"
+  local json url want got
   json="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest")" || die "cannot reach $REPO releases API"
   url="$(printf '%s' "$json" | grep -oE "\"browser_download_url\": *\"$ASSET_RE\"" | sed -E 's/.*"(https[^"]+)".*/\1/' | head -n1)"
   [ -n "$url" ] || die "latest release has no linux-x86_64.tar.gz asset"
-  WORKDIR="$(mktemp -d)"
+  want="$(printf '%s\n' "$json" | asset_sha256)"
+  [ "${#want}" -eq 64 ] || die "the release lists no sha256 for $(basename "$url"); refusing to install an unverified download"
+  WORKDIR="$(mktemp -d)" || die "cannot create a temporary directory"
   curl -fsSL -o "$WORKDIR/pkg.tgz" "$url" || die "download failed"
+  got="$(sha256sum "$WORKDIR/pkg.tgz" | cut -d' ' -f1)"
+  [ "$got" = "$want" ] || die "checksum mismatch for $(basename "$url") (expected $want, got $got); nothing was installed"
+  log "verified $(basename "$url") (sha256 $want)"
   tar -xzf "$WORKDIR/pkg.tgz" -C "$WORKDIR" || die "extract failed"
-  root="$(find "$WORKDIR" -maxdepth 2 -type d -name bin -exec dirname {} \; | head -n1)"
-  [ -n "$root" ] || die "archive missing a bin/ directory"
-  printf '%s\n' "$root"
+  TREE="$(find "$WORKDIR" -maxdepth 2 -type d -name bin -exec dirname {} \; | head -n1)"
+  [ -n "$TREE" ] || die "archive missing a bin/ directory"
 }
 
 # Place files from a release tree ($1) system-wide. Atomic per file, so replacing
@@ -191,41 +232,96 @@ apply_tree() {
   [ "$was" = 1 ] && { log "starting nullgate-daemon"; systemctl start nullgate-daemon.service; } || true
 }
 
-# Bring the tray agent up in the invoking user's graphical session *now*, so the
-# tray appears on install/upgrade without waiting for the next login. Best-effort:
-# it only applies when a real user ran us via sudo and has an active session bus,
-# and any failure is fine (login autostart is the backstop). On upgrade we replace
-# any running agent so the new binary takes over; the agent is single-instance, so
-# a redundant launch just exits.
-launch_agent_for_user() {
-  local u uid run
-  u="${SUDO_USER:-}"
-  [ -n "$u" ] && [ "$u" != "root" ] || { log "no desktop user; the tray starts at next login"; return 0; }
-  uid="$(id -u "$u" 2>/dev/null)" || return 0
+# Uids that have a tray agent running right now, one per line.
+agent_uids() {
+  local p
+  for p in $(pgrep -f "$AGENT_RE" 2>/dev/null); do ps -o uid= -p "$p" 2>/dev/null; done | tr -d ' ' | sort -u
+}
+
+# Stop every tray agent (all users, or just uid $1) and wait until it is gone.
+stop_agents() {
+  local sel="" i=0
+  [ -n "${1:-}" ] && sel="-u $1"
+  # shellcheck disable=SC2086
+  pkill $sel -f "$AGENT_RE" 2>/dev/null || return 0
+  # shellcheck disable=SC2086
+  while pgrep $sel -f "$AGENT_RE" >/dev/null 2>&1; do
+    i=$((i + 1))
+    # shellcheck disable=SC2086
+    [ "$i" -gt 30 ] && { pkill -9 $sel -f "$AGENT_RE" 2>/dev/null || true; break; }
+    sleep 0.1
+  done
+}
+
+# (Re)start the tray agent for uid $1 inside that user's session. Returns 0 only
+# once an agent is actually running.
+restart_agent_for_uid() {
+  local uid="$1" u run pid v line i=0
+  local -a envs=()
+  u="$(id -un "$uid" 2>/dev/null)" || return 1
   run="/run/user/$uid"
-  [ -S "$run/bus" ] || { log "no active session for $u; the tray starts at next login"; return 0; }
+  [ -S "$run/bus" ] || return 1
+  have runuser || return 1
 
-  # Replace any agent already running as this user so an upgrade picks up the new
-  # binary (kill by exact command line; scoped to the user's processes).
-  pkill -u "$u" -f 'nullgate --agent' 2>/dev/null || true
-
-  # Prefer the user's own systemd manager (a transient --user unit inherits the
-  # graphical session's DISPLAY/WAYLAND_DISPLAY that a bare root launch lacks).
-  if have runuser && have systemd-run; then
-    if runuser -u "$u" -- env XDG_RUNTIME_DIR="$run" DBUS_SESSION_BUS_ADDRESS="unix:path=$run/bus" \
-         systemd-run --user --quiet --collect --unit=nullgate-agent nullgate --agent >/dev/null 2>&1; then
-      log "tray agent started for $u"
-      return 0
-    fi
+  # Before stopping the old agent, copy the display variables out of it. They are
+  # what a launch from root lacks, and the fallback below is useless without them.
+  pid="$(pgrep -u "$uid" -f "$AGENT_RE" 2>/dev/null | head -n1)"
+  if [ -n "$pid" ] && [ -r "/proc/$pid/environ" ]; then
+    for v in WAYLAND_DISPLAY DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE; do
+      line="$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -m1 "^$v=" || true)"
+      [ -n "$line" ] && envs+=("$line")
+    done
   fi
-  # Fallback: launch directly under the user's session bus.
-  if have runuser; then
+
+  # Replace any agent already running so an upgrade picks up the new binary. Wait
+  # for it to exit and clear the old transient unit first: starting a unit of the
+  # same name while the old one is still winding down fails.
+  stop_agents "$uid"
+  runuser -u "$u" -- env XDG_RUNTIME_DIR="$run" DBUS_SESSION_BUS_ADDRESS="unix:path=$run/bus" \
+    sh -c 'systemctl --user stop nullgate-agent.service; systemctl --user reset-failed nullgate-agent.service' \
+    >/dev/null 2>&1 || true
+
+  # Prefer the user's own systemd manager: a transient --user unit inherits the
+  # graphical session's DISPLAY/WAYLAND_DISPLAY.
+  if have systemd-run; then
     runuser -u "$u" -- env XDG_RUNTIME_DIR="$run" DBUS_SESSION_BUS_ADDRESS="unix:path=$run/bus" \
-      nohup nullgate --agent >/dev/null 2>&1 &
-    log "tray agent started for $u"
-  else
-    log "couldn't start the tray agent now; it will start at next login"
+      systemd-run --user --quiet --collect --unit=nullgate-agent nullgate --agent >/dev/null 2>&1 || true
   fi
+  # Fallback: launch directly, but only with a display to give it. Without one GTK
+  # can't start, and the agent would die at once.
+  if ! pgrep -u "$uid" -f "$AGENT_RE" >/dev/null 2>&1 && [ "${#envs[@]}" -gt 0 ]; then
+    runuser -u "$u" -- env XDG_RUNTIME_DIR="$run" DBUS_SESSION_BUS_ADDRESS="unix:path=$run/bus" "${envs[@]}" \
+      nohup nullgate --agent >/dev/null 2>&1 &
+  fi
+  while [ "$i" -lt 30 ]; do
+    pgrep -u "$uid" -f "$AGENT_RE" >/dev/null 2>&1 && return 0
+    i=$((i + 1)); sleep 0.1
+  done
+  return 1
+}
+
+# Bring the tray agent up in the graphical session *now*, so the tray appears on
+# install/upgrade without waiting for the next login. Best-effort: login autostart
+# is the backstop, so a failure here is only logged.
+#
+# Who gets one: the user who ran us through sudo, plus everyone who already has an
+# agent running. The second part is what the daily update timer relies on. It runs
+# as root with no sudo user, and used to leave every tray on the old binary, talking
+# to the new daemon, until the next login.
+launch_agent_for_user() {
+  local uids uid
+  uids="$(agent_uids)"
+  if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ] && uid="$(id -u "$SUDO_USER" 2>/dev/null)"; then
+    uids="$(printf '%s\n%s\n' "$uids" "$uid" | sed '/^$/d' | sort -u)"
+  fi
+  [ -n "$uids" ] || { log "no desktop session to start the tray in; it starts at next login"; return 0; }
+  for uid in $uids; do
+    if restart_agent_for_uid "$uid"; then
+      log "tray agent started for $(id -un "$uid" 2>/dev/null || echo "uid $uid")"
+    else
+      log "couldn't start the tray agent for $(id -un "$uid" 2>/dev/null || echo "uid $uid") now; it starts at next login"
+    fi
+  done
 }
 
 # The tray agent's login autostart entry. Current release trees carry it (the
@@ -258,7 +354,7 @@ cmd_install() {
   # Prefer the tarball tree we were run from; otherwise download the latest.
   local here tree
   here="$(cd "$(dirname "$0")" && pwd)"
-  if [ -x "$here/bin/nullgate-daemon" ]; then tree="$here"; else log "no local release tree; fetching latest"; tree="$(fetch_latest_tree)"; fi
+  if [ -x "$here/bin/nullgate-daemon" ]; then tree="$here"; else log "no local release tree; fetching latest"; fetch_latest_tree; tree="$TREE"; fi
 
   # GTK is only needed by the desktop GUI (`nullgate`). The daemon and CLI are
   # headless and don't link it, so a missing GTK is a note, not a failure — the
@@ -284,10 +380,22 @@ cmd_install() {
     install_autostart "$tree"
     log "tray agent will start at login"
     launch_agent_for_user   # ...and now, so the tray shows without a re-login
+  elif [ "$gui" = 0 ] && [ -e "$AUTOSTART_DIR/$APP_ID.desktop" ]; then
+    # The flag means "no tray at login", so on a reinstall it also has to undo an
+    # entry an earlier install left behind.
+    rm -f "$AUTOSTART_DIR/$APP_ID.desktop"
+    log "tray agent autostart removed"
   fi
   systemctl enable --now nullgate-daemon.service && log "daemon enabled (starts at boot)" \
     || log "WARNING: could not enable the daemon; start it with: systemctl start nullgate-daemon"
-  [ "$auto" = 1 ] && { systemctl enable --now nullgate-update.timer && log "daily auto-update enabled" || true; }
+  if [ "$auto" = 1 ]; then
+    systemctl enable --now nullgate-update.timer && log "daily auto-update enabled" || true
+  elif systemctl is-enabled --quiet nullgate-update.timer 2>/dev/null \
+       || systemctl is-active --quiet nullgate-update.timer 2>/dev/null; then
+    # Same for --no-auto-update: turn off a timer an earlier install enabled.
+    systemctl disable --now nullgate-update.timer >/dev/null 2>&1 || true
+    log "daily auto-update disabled"
+  fi
 
   log "done. Launch \"Nullgate\" from your app menu, or run: nullgate"
 }
@@ -308,7 +416,8 @@ cmd_update() {
   [ "$check" = 1 ] && return 0
   need_root "--update"
   banner
-  local tree; tree="$(fetch_latest_tree)"
+  fetch_latest_tree
+  local tree="$TREE"
   apply_tree "$tree"
   # If the tray autostart is installed, refresh its entry and restart the agent
   # onto the new binary now.
@@ -328,6 +437,10 @@ cmd_uninstall() {
 
   systemctl disable --now nullgate-update.timer 2>/dev/null || true
   systemctl disable --now nullgate-daemon.service 2>/dev/null || true
+  # The tray agents too, for every user, before their binary goes away. Left running
+  # they would sit in the tray pointing at a daemon that no longer exists.
+  stop_agents
+  rm -f /tmp/nullgate.sock
   rm -f "$UNIT_DIR/nullgate-daemon.service" "$UNIT_DIR/nullgate-update.service" "$UNIT_DIR/nullgate-update.timer"
   systemctl daemon-reload || true
   rm -f "$BIN_DIR/nullgate-daemon" "$BIN_DIR/nullgate" "$BIN_DIR/nullgate-cli" "$BIN_DIR/nullgatectl"
@@ -337,8 +450,19 @@ cmd_uninstall() {
   have update-desktop-database && update-desktop-database -q "$APPS_DIR" 2>/dev/null || true
   log "removed binaries, units, launcher, icons."
   if [ "$purge" = 1 ]; then
-    rm -rf "/var/lib/nullgate" "$HOME/.local/share/io.github.steeb_k.nullgate"
-    log "purged data dirs (any secrets in the OS keyring are left intact)."
+    # The daemon is a root service with no HOME override, so its data directory
+    # (networks, the docs store, and the key files under secrets/) is root's XDG
+    # data dir, whatever HOME sudo handed this script. The GUI keeps only
+    # actions.json, in the config dir of whoever ran it.
+    local root_home user_home=""
+    root_home="$(getent passwd root 2>/dev/null | cut -d: -f6)"; root_home="${root_home:-/root}"
+    rm -rf "$root_home/.local/share/nullgate" /var/lib/nullgate /var/log/nullgate
+    if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+      user_home="$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6)"
+      [ -n "$user_home" ] && rm -rf "$user_home/.config/nullgate"
+    fi
+    log "purged the daemon's data ($root_home/.local/share/nullgate), its logs${user_home:+, and $user_home/.config/nullgate}."
+    log "this device's keys went with it (any secrets in an OS keyring are left intact)."
   fi
 }
 
