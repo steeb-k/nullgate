@@ -45,32 +45,32 @@ unmaintained = "workspace"
 # list is how each one gets fixed — re-run `cargo deny check advisories`
 # after any dependency bump to see if it can go.
 ignore = [
-    # maxminddb — NOT APPLICABLE. Do not "fix" this by bumping; see below.
+    # FIXED and removed, not suppressed: RUSTSEC-2025-0132 and RUSTSEC-2026-0712,
+    # maxminddb 0.24 -> 0.34. 0132 never applied (it is about open_mmap, and
+    # geo.rs uses open_readfile on purpose: the database is re-downloaded and
+    # replaced while the app runs, which is exactly what makes a live map
+    # unsound). 0712 did apply: a crafted .mmdb could hang a lookup or exhaust
+    # memory, and we fetch that file over the network. 0.31+ caps how much one
+    # decode may expand.
     #
-    # The advisory scopes itself to two functions, and we call neither:
-    #     "maxminddb::Reader::open_mmap" = ["< 0.27.0, >= 0.11.0"]
-    #     "maxminddb::Reader::open"      = ["< 0.12.0, >= 0.11.0"]
-    # crates/ipn-core/src/geo.rs is the only usage in the tree and calls
-    # `Reader::open_readfile`, holding a `Reader<Vec<u8>>` — an owned heap
-    # buffer. The bug is UB when a memory-mapped file is modified on disk while
-    # the map is live; with no mapping there is nothing to invalidate.
+    # curve25519-dalek, AVX-512 backend — NOT APPLICABLE, and not fixable with
+    # a lockfile bump.
     #
-    # That choice is deliberate and worth keeping: geo.rs downloads the ~60 MB
-    # DB-IP database at runtime and refreshes it periodically, which is exactly
-    # the overwrite-under-an-active-map scenario that makes open_mmap unsound.
-    # open_readfile is the correct call here, not a lucky one.
+    # The bug is in the AVX-512 scalar multiplication backend only. For the two
+    # versions in Cargo.lock that backend needs a nightly compiler:
+    #     4.1.3       nightly, plus a CPU with avx512ifma + avx512vl
+    #     5.0.0-rc.0  nightly, plus --cfg curve25519_dalek_backend="unstable_avx512"
+    # Every build here (CI, release workflow, local) uses stable, so the code
+    # is never compiled in.
     #
-    # The upstream "fix" was to mark open_mmap `unsafe` and push the obligation
-    # to the caller — which is why 0.27 is semver-major. Bumping buys us
-    # nothing: 0.27 also turns `lookup()` into `LookupResult` instead of
-    # `Option<T>`, breaking geo.rs, and restructures the error variants.
-    #
-    # There IS a reason to upgrade eventually, but it is not this advisory:
-    # 0.28.1-0.30 hardened the parser against corrupt databases (runaway
-    # allocation, invalid metadata, infinite loops on cyclic search trees), and
-    # we fetch that .mmdb over the network. Treat that as planned maintenance
-    # with an API migration, not as a response to RUSTSEC-2025-0132.
-    "RUSTSEC-2025-0132",
+    # Where the two copies come from, and what removes this entry:
+    #     4.1.3       our own ed25519-dalek 2 -> move the workspace to
+    #                 ed25519-dalek 3
+    #     5.0.0-rc.0  the iroh fork (v1.0.0), which pins ed25519-dalek
+    #                 3.0.0-rc.0 -> move the fork to a newer iroh
+    # Both need curve25519-dalek >= 5.1.0. If anything here ever builds on
+    # nightly, fix this first.
+    "RUSTSEC-2026-0620",
     # FIXED and removed, not suppressed — cargo-deny passing without it is the
     # proof: RUSTSEC-2026-0204, crossbeam-epoch 0.9.18 -> 0.9.20.
     # quick-xml — NOT APPLICABLE rather than deferred:

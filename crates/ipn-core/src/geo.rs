@@ -36,7 +36,16 @@ impl GeoDb {
     /// Resolve an IPv4 address to a `"City, State, Country"` string (best-effort;
     /// drops whichever parts are missing, e.g. `"City, Country"`).
     pub fn lookup(&self, ip: Ipv4Addr) -> Option<String> {
-        let v: serde_json::Value = self.reader.lookup(IpAddr::V4(ip)).ok()?;
+        // `lookup` finds the record and `decode` reads it. `decode` gives
+        // `Ok(None)` when the address isn't in the database, and an error when
+        // the record is corrupt or blows past the crate's decode limits; both
+        // just mean "no location" here.
+        let v: serde_json::Value = self
+            .reader
+            .lookup(IpAddr::V4(ip))
+            .ok()?
+            .decode()
+            .ok()??;
         // Handle both the flat DB-IP schema (`city`, `state1`, `country_code`) and
         // the GeoLite2-nested schema (`city.names.en`, `country.iso_code`).
         let city = json_str(&v, &["city", "names", "en"]).or_else(|| json_str(&v, &["city"]));
