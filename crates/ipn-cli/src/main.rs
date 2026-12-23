@@ -85,6 +85,10 @@ enum Cmd {
     ExportKey,
     /// Import an originator recovery code to gain originator powers.
     ImportKey { code: String },
+    /// Show the installed and latest versions, and how this install is updated.
+    CheckUpdate,
+    /// Start the update job now (installs the latest release if there is one).
+    Update,
     /// Manage this device's custom relay servers (self-hosted iroh relays).
     Relay {
         #[command(subcommand)]
@@ -158,6 +162,8 @@ async fn main() -> Result<()> {
         Cmd::Note { node_id, note } => IpcRequest::SetNote { node_id, note },
         Cmd::ExportKey => IpcRequest::ExportOriginatorKey,
         Cmd::ImportKey { code } => IpcRequest::ImportOriginatorKey { code },
+        Cmd::CheckUpdate => IpcRequest::CheckUpdate,
+        Cmd::Update => IpcRequest::StartUpdate,
     };
 
     let resp = oneshot_request(&socket, req)
@@ -225,6 +231,26 @@ async fn main() -> Result<()> {
             version,
             app_version,
         } => println!("daemon ipc protocol v{version} (app v{app_version})"),
+        IpcResponse::Update(u) => {
+            println!("installed: {}", u.installed);
+            println!("latest:    {}", u.latest.as_deref().unwrap_or("unknown"));
+            println!(
+                "status:    {}",
+                if u.available { "update available" } else { "up to date" }
+            );
+            match u.channel {
+                ipn_ipc::UpdateChannel::SelfManaged => {
+                    println!("updates:   automatic, or now with `nullgate-cli update`")
+                }
+                ipn_ipc::UpdateChannel::PackageManager => {
+                    println!("updates:   through the system package manager")
+                }
+                ipn_ipc::UpdateChannel::Unknown => println!("updates:   not managed"),
+            }
+            if let Some(hint) = u.hint {
+                println!("{hint}");
+            }
+        }
         // Relay settings are handled entirely inside `cmd_relay`.
         IpcResponse::Relays(_) => bail!("unexpected daemon response"),
         IpcResponse::Ok => println!("ok"),

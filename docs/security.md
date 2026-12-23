@@ -104,6 +104,27 @@ so through the OS's own audited elevation prompt (UAC / polkit / the macOS auth 
 any stored credential — the user authenticates each time. The button only starts the platform
 service that's already installed; it can't run arbitrary commands.
 
+## Any local user can start an update
+The daemon answers two update requests on its IPC endpoint, for the tray's **Check for updates**
+entry: `CheckUpdate` (fetch the latest release tag and compare it with the installed version) and
+`StartUpdate` (start the update job the installer set up). The endpoint is reachable by every local
+user, so any of them can make this machine install the latest official release without a password.
+That is the accepted trade-off, and it is kept narrow:
+
+- **The request has no arguments.** A caller cannot name a version, a URL or a file. The daemon
+  starts the same systemd unit, scheduled task or LaunchDaemon that the daily schedule runs, and
+  that job decides what to download and verifies it as it always does (see the README on how
+  updates are checked). The most a caller gains is that the scheduled update happens now.
+- **Nothing from the check reaches an installer.** The version the daemon reports is only shown to
+  the user; the update job does its own lookup.
+- **The release source is not the caller's to set.** `NULLGATE_BINARIES_REPO` is read from the
+  daemon's environment (root/SYSTEM), never from a request.
+- **A system-package install is never touched.** There the daemon refuses `StartUpdate` and the
+  package manager stays the only way to update.
+
+A local user can also make the daemon query GitHub repeatedly, which costs this machine's address
+some of its unauthenticated API allowance and nothing else.
+
 ## Per-device actions run code, so they are never stored by the daemon
 An optional per-device action (README: *one-click actions*) is a command line the **GUI** spawns as
 the logged-in user. That makes it the one piece of per-member state deliberately kept out of the

@@ -100,7 +100,10 @@ password and starts the service for you (no need to open a terminal).
 Nullgate lives in your **system tray**. Closing the app window just closes the window — the network
 stays up and the tray icon stays put, so **closing Nullgate never disconnects you**. Click the tray
 icon (or **Open Nullgate**) to bring the window back; notifications open it too. The tray menu also
-has **Restart Nullgate daemon** if the background service ever needs a nudge, and **Quit Nullgate**
+has **Check for updates**, which tells you whether a newer version is out and, when one is, turns
+into **Update to** that version so one more click installs it (if you installed through your
+system's package manager, it tells you the command to run instead). It also has **Restart Nullgate
+daemon** if the background service ever needs a nudge, and **Quit Nullgate**
 to disconnect and close it entirely. The tray runs from a tiny helper that starts with your login,
 so it's there whether or not the window is open.
 

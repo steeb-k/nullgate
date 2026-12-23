@@ -3161,10 +3161,12 @@ dependencies = [
  "ipn-core",
  "ipn-ipc",
  "libc",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "ureq",
  "windows-service",
  "windows-sys 0.101.0",
 ]

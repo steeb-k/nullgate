@@ -258,8 +258,14 @@ added.
   (`gui_agent_kill` pkills them and waits for the lock's fd to close); and `launchctl bootstrap` is a
   **no-op on an already-loaded job**, so always `bootout` first or a changed plist never takes effect
   (this stranded machines on the pre-0.2.0 `--minimized` job for months). The GUI is a normal single-instance window (closing it quits only the GUI). Verify on Windows:
-  close the GUI → tray icon stays; the tray's *Open Nullgate* / *Restart Nullgate daemon* / *Quit
-  Nullgate* all work; a notification click opens the window.
+  close the GUI → tray icon stays; the tray's *Open Nullgate* / *Check for updates* / *Restart
+  Nullgate daemon* / *Quit Nullgate* all work; a notification click opens the window.
+- **The tray's "Check for updates" goes through the daemon, and the daemon only *starts* the update
+  job.** The agent is unprivileged, so it sends `CheckUpdate`/`StartUpdate` over IPC
+  (`ipn-daemon/src/update.rs`). `StartUpdate` takes no arguments and starts the installer's existing
+  job (systemd unit / scheduled task / LaunchDaemon). Don't make the daemon run the updater as a
+  child (the updater stops the daemon; on systemd the child dies with the daemon's cgroup), and
+  don't add parameters to the request (any local user can send it — see `docs/security.md`).
 - **The GUI updates widgets in place — never reintroduce full-page rebuilds.** The main page is a
   build-once tree (`MainPage`/`build_main_page` in `ipn-gui/src/main.rs`); `apply_status` diffs
   member rows by node id, restyles dots/subtitles on live widgets, and re-sorts a `gtk::ListBox`
