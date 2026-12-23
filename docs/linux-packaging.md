@@ -69,8 +69,19 @@ Manage: `nullgatectl --status`, `nullgatectl --update [--check]`, `nullgatectl -
 
 **Auto-update.** `nullgate-update.timer` (system, daily, randomized) runs `nullgatectl --update` as
 root: it compares `nullgate-daemon --version` to the latest tag of the public `steeb-k/nullgate`
-repo, downloads the new tarball, atomically swaps the binaries, reloads systemd, and restarts the
-daemon.
+repo, downloads the new tarball, checks it against the sha256 GitHub publishes for that release
+asset (and installs nothing on a mismatch or a missing digest), atomically swaps the binaries,
+reloads systemd, and restarts the daemon. It then restarts the tray agent for every user who has
+one running, so the tray is not left on the old binary until the next login.
+
+**Uninstall.** `--uninstall` stops the daemon and every user's tray agent and removes the
+binaries, units and launcher, and keeps all data. `--purge` also deletes the daemon's data
+directory (`~root/.local/share/nullgate`: networks, the docs store and the key files), its logs in
+`/var/log/nullgate`, and the invoking user's `~/.config/nullgate`. Purging forgets this device's
+identity.
+
+**Reinstalling with `--no-auto-update` or `--no-gui-autostart`** turns off the timer or removes
+the autostart entry an earlier install set up.
 
 ## Native packages (.deb, .rpm, AUR)
 Two rules shape everything about them.
