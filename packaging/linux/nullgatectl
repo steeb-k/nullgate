@@ -23,6 +23,9 @@ REPO="${NULLGATE_BINARIES_REPO:-steeb-k/nullgate}"
 ASSET_RE='https://[^"]+linux-x86_64\.tar\.gz'
 
 BIN_DIR="/usr/local/bin"
+# Find our own binaries whatever PATH we were started with. systemd's default
+# PATH has /usr/local/bin today, but the update timer should not depend on that.
+export PATH="$BIN_DIR:$PATH"
 # Desktop entry + icons go under /usr/share, NOT /usr/local/share: /usr/share is
 # always in XDG_DATA_DIRS, and /usr/share/icons/hicolor already has the theme's
 # index.theme so gtk-update-icon-cache works and the launcher icon resolves.
