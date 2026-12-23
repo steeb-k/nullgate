@@ -26,6 +26,12 @@ Pre-1.0; prereleases are tagged `v<version>-test<N>`.
   inert if left behind after the app is removed.
 
 ### Fixed
+- **The Linux tray icon no longer goes missing for a whole session.** The tray agent starts at
+  login and often got to the desktop's tray service before the shell had brought it up. It tried
+  to register once, gave up, and kept running without an icon; since the agent is
+  single-instance, starting Nullgate again did not bring the icon back. Registration is now
+  retried in the background (1 s, backing off to every 30 s), so the icon appears as soon as the
+  tray service does, including when a tray extension is enabled later.
 - **After an update, the tray icon could disappear until the next login.** A running program whose
   file was replaced sees its own path with ` (deleted)` appended on Linux, so the tray agent's
   relaunch onto the new version, and its *Open Nullgate* item, pointed at a file that doesn't
