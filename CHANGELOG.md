@@ -5,6 +5,11 @@ Pre-1.0; prereleases are tagged `v<version>-test<N>`.
 
 ## [Unreleased]
 
+### Changed
+- **`nullgatectl` on Linux no longer depends on `PATH` to find the installed daemon.** It looks
+  in `/usr/local/bin` first, so the update timer keeps working on a system whose service `PATH`
+  leaves that directory out.
+
 ## [0.8.0] - 2026-12-22
 
 ### Added
