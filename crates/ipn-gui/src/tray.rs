@@ -235,6 +235,8 @@ mod linux {
         RunAction(String),
     }
 
+    // `Clone` because registration is retried and `spawn` consumes the tray.
+    #[derive(Clone)]
     struct IpnTray {
         icons: Vec<ksni::Icon>,
         /// The dynamic per-device section; replaced wholesale via `Handle::update`.
@@ -384,23 +386,59 @@ mod linux {
                 }
             };
             rt.block_on(async move {
-                match tray.spawn().await {
-                    Ok(handle) => {
-                        tracing::info!("system tray installed (ksni)");
-                        // The handle is the only way to mutate a spawned ksni tray, and
-                        // it lives on this thread — so the device section is fed in over
-                        // the channel rather than touched from the GTK loop.
-                        while let Ok(items) = items_rx.recv().await {
-                            handle
-                                .update(|tray: &mut IpnTray| {
-                                    tray.items = items;
-                                })
-                                .await;
+                // Registering with the StatusNotifierWatcher is retried, not tried
+                // once.
+                //
+                // The watcher belongs to the desktop shell (or a tray extension).
+                // The agent is autostarted at login and often gets here before the
+                // shell has claimed its bus name. With a single attempt the icon
+                // then stayed missing for the life of the process, and since the
+                // agent is single-instance, starting Nullgate again did not bring
+                // it back; only logging out or killing the agent did.
+                //
+                // ksni re-registers by itself when the watcher goes away *after* a
+                // successful registration, so this loop only covers the first one.
+                let mut delay = std::time::Duration::from_secs(1);
+                let mut attempt: u32 = 0;
+                let handle = loop {
+                    attempt += 1;
+                    match tray.clone().spawn().await {
+                        Ok(h) => {
+                            tracing::info!("system tray installed (ksni) on attempt {attempt}");
+                            break h;
                         }
-                        std::future::pending::<()>().await;
+                        Err(e) => {
+                            // Warn once (this is normal at login), then go quiet: a
+                            // desktop with no tray support at all would otherwise
+                            // log forever.
+                            if attempt == 1 {
+                                tracing::warn!(
+                                    "no StatusNotifier tray yet ({e}); retrying in the background"
+                                );
+                            } else {
+                                tracing::debug!("tray registration attempt {attempt}: {e}");
+                            }
+                            tokio::time::sleep(delay).await;
+                            // Back off to a slow poll: the watcher may show up seconds
+                            // later (shell still starting) or much later (a tray
+                            // extension gets enabled), and one D-Bus call every 30s
+                            // costs nothing.
+                            delay = (delay * 2).min(std::time::Duration::from_secs(30));
+                        }
                     }
-                    Err(e) => tracing::warn!("tray unavailable: {e}"),
+                };
+                // The handle is the only way to mutate a spawned ksni tray, and it
+                // lives on this thread — so the device section is fed in over the
+                // channel rather than touched from the GTK loop. Anything sent while
+                // registration was still being retried is queued and applied here.
+                while let Ok(items) = items_rx.recv().await {
+                    handle
+                        .update(|tray: &mut IpnTray| {
+                            tray.items = items;
+                        })
+                        .await;
                 }
+                std::future::pending::<()>().await;
             });
         });
         if let Err(e) = spawn {
