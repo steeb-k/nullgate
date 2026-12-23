@@ -19,13 +19,18 @@ rust-version = "1.85"
 # Shared dependency versions. The iroh ecosystem crates MUST be bumped TOGETHER:
 # they share `iroh-base`, and mixing minors fails to compile. After any bump run
 # `cargo tree -d` and confirm a single `iroh-base` resolves. Versions mirror the
-# proven set from seed-sync-gtk (iroh 1.0 line).
+# proven set from seed-sync-gtk (iroh 1.x line).
+#
+# `iroh` must stay at 1.4 or later. Before that, `pending_open_paths`
+# (n0-computer/iroh#4390) re-queued a failed path-open once per connection and
+# the queue multiplied every 333 ms: the multi-GB daemon blow-ups. 1.0.0 to 1.3
+# needed our fork for that; do not go back to them.
 [workspace.dependencies]
-# --- iroh P2P stack (pin together; all resolve to iroh-base 1.0) ---
+# --- iroh P2P stack (pin together; all resolve to one iroh-base 1.x) ---
 # `unstable-custom-transports` exposes the PathSelector trait, which the engine
 # implements to prefer the user's own relay servers (see ipn-core/src/relays.rs).
 # It's semver-exempt, so re-verify it on every iroh bump.
-iroh = { version = "1.0", features = ["unstable-custom-transports"] }
+iroh = { version = "1.7", features = ["unstable-custom-transports"] }
 iroh-blobs = "0.103"
 iroh-gossip = "0.101"
 iroh-docs = "0.101"
@@ -102,19 +107,3 @@ strip = true
 # debugger is unaffected.
 [profile.dev.package."*"]
 debug = false
-
-# `iroh` itself comes from our fork, NOT crates.io — the v1.0.0 tag plus one fix:
-# `RemoteStateActor::pending_open_paths` (n0-computer/iroh#4390, unfixed upstream
-# through 1.2.0) re-queued a failed path-open once *per connection* to a remote
-# and retried every 333 ms, so with our several connections per peer the queue
-# multiplied every tick — the multi-GB daemon blow-ups the memory watchdog kept
-# restarting us for. The fork dedups + caps that queue. `iroh` reaches
-# `iroh-base`/`iroh-relay`/`iroh-dns` by `path`, so all four are patched to the
-# same rev or two `iroh-base`s resolve (`cargo tree -d` must stay clean).
-# On an iroh bump: rebase the fork branch onto the new tag, or drop this table
-# once #4390 is closed upstream.
-[patch.crates-io]
-iroh = { git = "https://github.com/steeb-k/iroh", rev = "8b7e3f67b9f9ba986b9e3afe52a3d0f3bdacca94" }
-iroh-base = { git = "https://github.com/steeb-k/iroh", rev = "8b7e3f67b9f9ba986b9e3afe52a3d0f3bdacca94" }
-iroh-relay = { git = "https://github.com/steeb-k/iroh", rev = "8b7e3f67b9f9ba986b9e3afe52a3d0f3bdacca94" }
-iroh-dns = { git = "https://github.com/steeb-k/iroh", rev = "8b7e3f67b9f9ba986b9e3afe52a3d0f3bdacca94" }

@@ -8,8 +8,8 @@
 //! `pending_open_paths` retry queue (n0-computer/iroh#4390): a path that fails to
 //! open with `MaxPathIdReached` is re-queued once *per connection* to the remote,
 //! so with our mesh + gossip + docs + blobs connections to every peer the queue
-//! multiplied every 333 ms. That is fixed in our patched iroh (root `Cargo.toml`
-//! `[patch.crates-io]`), which dedups and caps the queue.
+//! multiplied every 333 ms. That is fixed in iroh 1.4 and later, which queues an
+//! address only once.
 //!
 //! The watchdog stays as a last line of defence: past a limit it logs why and
 //! exits with a non-zero code so the service manager (SCM / systemd / launchd,
@@ -73,8 +73,8 @@ pub fn spawn(data_dir: PathBuf) {
             let rss_mb = rss / (1024 * 1024);
             let body = format!(
                 "resident memory {rss_mb} MB reached the {limit_mb} MB watchdog limit; \
-                 forcing a restart. This should not happen with the patched iroh \
-                 (pending_open_paths bound, n0-computer/iroh#4390) — please report it. \
+                 forcing a restart. This should not happen now that iroh has its \
+                 pending_open_paths fix (n0-computer/iroh#4390) — please report it. \
                  The service manager will restart the daemon."
             );
             tracing::error!(target: "watchdog", "{body}");
