@@ -47,7 +47,12 @@ pub(crate) fn notify(app: &adw::Application, title: &str, body: Option<&str>) {
     if suppressed {
         return;
     }
+    notify_always(app, title, body);
+}
 
+/// [`notify`] without the repeat throttle, for the answer to something the user
+/// just clicked: asking twice must answer twice.
+pub(crate) fn notify_always(app: &adw::Application, title: &str, body: Option<&str>) {
     #[cfg(not(windows))]
     {
         let action = format!("app.{OPEN_GUI_ACTION}");

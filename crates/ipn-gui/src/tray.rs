@@ -1,7 +1,8 @@
-//! System tray integration for the **tray agent** (`--agent`). Three fixed actions:
-//! **Open Nullgate**, **Restart Nullgate daemon**, and **Quit Nullgate** — plus a
-//! dynamic section above them holding one entry per device that has an optional
-//! action configured (see `actions.rs`).
+//! System tray integration for the **tray agent** (`--agent`). Four fixed actions:
+//! **Open Nullgate**, **Check for updates** (which reads **Update to <version>**
+//! once the agent knows of one it can install), **Restart Nullgate daemon**, and
+//! **Quit Nullgate** — plus a dynamic section above them holding one entry per
+//! device that has an optional action configured (see `actions.rs`).
 //!
 //! On Windows/macOS we use the `tray-icon` crate. On Linux that crate's backend
 //! pulls in GTK3 + libappindicator, which clashes with this GTK4 app, so Linux
@@ -11,13 +12,14 @@
 //! The tray lives in the lightweight user-session agent, not the GUI, so it
 //! survives the GUI window being closed or crashing. Each action is delivered to
 //! the agent over a dedicated `async-channel`; the agent decides what to do
-//! (launch the GUI, restart the privileged daemon, disconnect + quit, or spawn a
-//! device's command).
+//! (launch the GUI, check for or start an update, restart the privileged daemon,
+//! disconnect + quit, or spawn a device's command).
 //!
-//! The device section is *pushed*, not pulled: the agent sends a fresh list on an
-//! `async-channel` whenever the member list or the actions file changes, and each
-//! backend rebuilds its menu from it. Neither backend can hand out a live menu
-//! handle across threads, so this is the seam.
+//! The changeable parts of the menu are *pushed*, not pulled: the agent sends a
+//! fresh [`TrayMenu`] on an `async-channel` whenever the member list, the actions
+//! file or the known update changes, and each backend rebuilds its menu from it.
+//! Neither backend can hand out a live menu handle across threads, so this is the
+//! seam.
 
 /// One entry in the tray's per-device section.
 #[derive(Clone, PartialEq, Eq)]
@@ -28,11 +30,35 @@ pub struct TrayItem {
     pub text: String,
 }
 
+/// Everything in the menu that changes at runtime. Sent whole; the backends
+/// rebuild from it.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct TrayMenu {
+    /// The per-device section.
+    pub items: Vec<TrayItem>,
+    /// A version the agent can install on request. `Some` turns "Check for
+    /// updates" into "Update to <version>"; the click goes to the same channel
+    /// either way and the agent decides which it meant.
+    pub update: Option<String>,
+}
+
+impl TrayMenu {
+    /// What the update entry reads.
+    fn update_label(&self) -> String {
+        match &self.update {
+            Some(version) => format!("Update to {version}"),
+            None => "Check for updates".to_string(),
+        }
+    }
+}
+
 /// Where the tray sends each menu action. The agent owns the receiving ends.
 #[derive(Clone)]
 pub struct TrayActions {
     /// Open (or focus) the GUI window. Also fired by clicking the tray icon.
     pub open: async_channel::Sender<()>,
+    /// The update entry was clicked: check, or install the update already found.
+    pub check_update: async_channel::Sender<()>,
     /// (Re)start the privileged Nullgate daemon (elevates on the agent side).
     pub restart_daemon: async_channel::Sender<()>,
     /// Disconnect from the network and quit the agent.
@@ -47,7 +73,7 @@ const TRAY_PNG: &[u8] =
     include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../img/nullgate-tray-icon-64.png"));
 
 #[cfg(any(windows, target_os = "macos"))]
-pub fn install(actions: TrayActions, items_rx: async_channel::Receiver<Vec<TrayItem>>) {
+pub fn install(actions: TrayActions, menu_rx: async_channel::Receiver<TrayMenu>) {
     use std::collections::HashMap;
 
     use gtk::glib;
@@ -58,18 +84,20 @@ pub fn install(actions: TrayActions, items_rx: async_channel::Receiver<Vec<TrayI
     #[cfg(windows)]
     set_preferred_app_mode(adw::StyleManager::default().is_dark());
 
-    /// The whole menu, rebuilt from scratch whenever the device section changes.
+    /// The whole menu, rebuilt from scratch whenever a [`TrayMenu`] arrives.
     /// Rebuilding mints new `MenuId`s, so the ids the event poll matches on are
     /// returned alongside it rather than captured once.
     struct Ids {
         open: MenuId,
+        update: MenuId,
         restart: MenuId,
         quit: MenuId,
         /// Menu id → NodeId, for the device section.
         devices: HashMap<MenuId, String>,
     }
 
-    fn build_menu(items: &[TrayItem]) -> (Menu, Ids) {
+    fn build_menu(state: &TrayMenu) -> (Menu, Ids) {
+        let items = &state.items;
         let menu = Menu::new();
         let mut devices = HashMap::new();
         // Device actions come first, in their own section above the fixed items.
@@ -82,14 +110,17 @@ pub fn install(actions: TrayActions, items_rx: async_channel::Receiver<Vec<TrayI
             let _ = menu.append(&PredefinedMenuItem::separator());
         }
         let open = MenuItem::new("Open Nullgate", true, None);
+        let update = MenuItem::new(state.update_label(), true, None);
         let restart = MenuItem::new("Restart Nullgate daemon", true, None);
         let quit = MenuItem::new("Quit Nullgate", true, None);
         let _ = menu.append(&open);
+        let _ = menu.append(&update);
         let _ = menu.append(&restart);
         let _ = menu.append(&PredefinedMenuItem::separator());
         let _ = menu.append(&quit);
         let ids = Ids {
             open: open.id().clone(),
+            update: update.id().clone(),
             restart: restart.id().clone(),
             quit: quit.id().clone(),
             devices,
@@ -97,7 +128,8 @@ pub fn install(actions: TrayActions, items_rx: async_channel::Receiver<Vec<TrayI
         (menu, ids)
     }
 
-    let (menu, mut ids) = build_menu(&[]);
+    let mut shown = TrayMenu::default();
+    let (menu, mut ids) = build_menu(&shown);
     let mut builder = TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("Nullgate");
     if let Some(icon) = load_tray_icon() {
         builder = builder.with_icon(icon);
@@ -113,25 +145,25 @@ pub fn install(actions: TrayActions, items_rx: async_channel::Receiver<Vec<TrayI
 
     // tray-icon delivers events on global channels; poll them on the GTK loop. The
     // icon is moved into the closure so it stays alive — and so the menu can be
-    // swapped when the device section changes.
-    let mut shown: Vec<TrayItem> = Vec::new();
+    // swapped when the device section or the update entry changes.
     glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
-        // Coalesce: only the newest list matters, and rebuilding the menu while its
-        // popup is open would be wasted work anyway.
+        // Coalesce: only the newest state matters, and rebuilding the menu while
+        // its popup is open would be wasted work anyway.
         let mut latest = None;
-        while let Ok(items) = items_rx.try_recv() {
-            latest = Some(items);
+        while let Ok(state) = menu_rx.try_recv() {
+            latest = Some(state);
         }
-        if let Some(items) = latest {
-            if items != shown {
-                let (menu, new_ids) = build_menu(&items);
+        if let Some(state) = latest {
+            if state != shown {
+                let (menu, new_ids) = build_menu(&state);
                 icon.set_menu(Some(Box::new(menu)));
                 ids = new_ids;
-                shown = items;
+                shown = state;
             }
         }
 
         let mut open_window = false;
+        let mut check_update = false;
         let mut restart_daemon = false;
         let mut quit = false;
         while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
@@ -150,6 +182,8 @@ pub fn install(actions: TrayActions, items_rx: async_channel::Receiver<Vec<TrayI
         while let Ok(ev) = MenuEvent::receiver().try_recv() {
             if ev.id == ids.open {
                 open_window = true;
+            } else if ev.id == ids.update {
+                check_update = true;
             } else if ev.id == ids.restart {
                 restart_daemon = true;
             } else if ev.id == ids.quit {
@@ -160,6 +194,9 @@ pub fn install(actions: TrayActions, items_rx: async_channel::Receiver<Vec<TrayI
         }
         if open_window {
             let _ = actions.open.try_send(());
+        }
+        if check_update {
+            let _ = actions.check_update.try_send(());
         }
         if restart_daemon {
             let _ = actions.restart_daemon.try_send(());
@@ -226,10 +263,11 @@ fn set_preferred_app_mode(dark: bool) {
 mod linux {
     use gtk::glib;
 
-    use super::{TrayActions, TrayItem};
+    use super::{TrayActions, TrayMenu};
 
     enum TrayCmd {
         Open,
+        CheckUpdate,
         RestartDaemon,
         Quit,
         RunAction(String),
@@ -239,8 +277,9 @@ mod linux {
     #[derive(Clone)]
     struct IpnTray {
         icons: Vec<ksni::Icon>,
-        /// The dynamic per-device section; replaced wholesale via `Handle::update`.
-        items: Vec<TrayItem>,
+        /// The device section and the update entry; replaced wholesale via
+        /// `Handle::update`.
+        state: TrayMenu,
         tx: async_channel::Sender<TrayCmd>,
     }
 
@@ -269,7 +308,7 @@ mod linux {
 
             let mut out: Vec<MenuItem<Self>> = Vec::new();
             // Device actions first, in their own section above the fixed items.
-            for item in &self.items {
+            for item in &self.state.items {
                 let node_id = item.node_id.clone();
                 out.push(
                     StandardItem {
@@ -282,7 +321,7 @@ mod linux {
                     .into(),
                 );
             }
-            if !self.items.is_empty() {
+            if !self.state.items.is_empty() {
                 out.push(MenuItem::Separator);
             }
             out.push(
@@ -290,6 +329,16 @@ mod linux {
                     label: "Open Nullgate".into(),
                     activate: Box::new(|t: &mut Self| {
                         let _ = t.tx.try_send(TrayCmd::Open);
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            );
+            out.push(
+                StandardItem {
+                    label: self.state.update_label(),
+                    activate: Box::new(|t: &mut Self| {
+                        let _ = t.tx.try_send(TrayCmd::CheckUpdate);
                     }),
                     ..Default::default()
                 }
@@ -348,7 +397,7 @@ mod linux {
             .collect()
     }
 
-    pub fn install(actions: TrayActions, items_rx: async_channel::Receiver<Vec<TrayItem>>) {
+    pub fn install(actions: TrayActions, menu_rx: async_channel::Receiver<TrayMenu>) {
         let icons = load_icons();
         if icons.is_empty() {
             tracing::warn!("tray icon failed to decode; tray disabled");
@@ -361,6 +410,9 @@ mod linux {
                 match cmd {
                     TrayCmd::Open => {
                         let _ = actions.open.try_send(());
+                    }
+                    TrayCmd::CheckUpdate => {
+                        let _ = actions.check_update.try_send(());
                     }
                     TrayCmd::RestartDaemon => {
                         let _ = actions.restart_daemon.try_send(());
@@ -375,7 +427,7 @@ mod linux {
             }
         });
 
-        let tray = IpnTray { icons, items: Vec::new(), tx };
+        let tray = IpnTray { icons, state: TrayMenu::default(), tx };
         let spawn = std::thread::Builder::new().name("ipn-tray".into()).spawn(move || {
             use ksni::TrayMethods;
             let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
@@ -428,13 +480,13 @@ mod linux {
                     }
                 };
                 // The handle is the only way to mutate a spawned ksni tray, and it
-                // lives on this thread — so the device section is fed in over the
+                // lives on this thread — so the menu state is fed in over the
                 // channel rather than touched from the GTK loop. Anything sent while
                 // registration was still being retried is queued and applied here.
-                while let Ok(items) = items_rx.recv().await {
+                while let Ok(state) = menu_rx.recv().await {
                     handle
                         .update(|tray: &mut IpnTray| {
-                            tray.items = items;
+                            tray.state = state;
                         })
                         .await;
                 }
@@ -451,6 +503,6 @@ mod linux {
 pub use linux::install;
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-pub fn install(_actions: TrayActions, _items_rx: async_channel::Receiver<Vec<TrayItem>>) {
+pub fn install(_actions: TrayActions, _menu_rx: async_channel::Receiver<TrayMenu>) {
     tracing::info!("tray not enabled on this platform build");
 }

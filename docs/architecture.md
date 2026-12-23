@@ -371,7 +371,21 @@ The tray therefore runs in a **third process**: a lightweight, unprivileged **tr
 - launches the **GUI window** on demand (tray *Open Nullgate*, or a notification click). The GUI is
   single-instance, so re-launch just presents the existing window;
 - offers **Restart Nullgate daemon** (the same elevated helper the GUI's banner uses) and **Quit
-  Nullgate** (disconnect, then quit the agent).
+  Nullgate** (disconnect, then quit the agent);
+- offers **Check for updates**, and checks by itself about 90 seconds after it starts and then
+  once a day. The agent cannot install anything, so it asks the daemon (`ipn-daemon/src/update.rs`):
+  `IpcRequest::CheckUpdate` fetches the latest release tag from GitHub and compares it with the
+  daemon's own version, and `IpcRequest::StartUpdate` starts the update job the installer already
+  set up (`systemctl start --no-block nullgate-update.service`, `schtasks /Run /TN NullgateUpdate`,
+  or `launchctl kickstart system/io.github.steeb_k.Nullgate.update`). The daemon starts that job
+  rather than running an updater as its own child because the updater stops the daemon, and on
+  systemd a child in the daemon's cgroup would be killed with it. When an update is available on
+  such an install the entry reads **Update to <version>** and a click installs it with no password
+  prompt. On a system-package install (.deb / .rpm / Arch) the daemon refuses `StartUpdate`; the
+  agent only announces the version, with the package manager command, and the entry stays **Check
+  for updates**. A new version is announced once; a failed check is reported only if the user
+  asked for it. The scheduled updaters are unchanged. `nullgate-cli check-update` and
+  `nullgate-cli update` drive the same two requests.
 
 The GUI is now a normal window: closing it quits the GUI process only; the daemon and agent keep
 running. The agent uses a distinct GApplication id (`…Nullgate.Agent`) so it and the GUI can both be

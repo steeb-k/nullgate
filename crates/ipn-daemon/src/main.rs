@@ -23,6 +23,7 @@ mod logging;
 mod power;
 #[cfg(windows)]
 mod service;
+mod update;
 mod watchdog;
 
 #[derive(Parser)]
@@ -514,6 +515,14 @@ async fn handle_request(engine: &Engine, req: IpcRequest) -> IpcResponse {
                 Err(e) => to_err(e),
             }
         }
+        IpcRequest::CheckUpdate => match update::check().await {
+            Ok(info) => IpcResponse::Update(info),
+            Err(e) => to_err(e),
+        },
+        IpcRequest::StartUpdate => match update::start().await {
+            Ok(()) => IpcResponse::Ok,
+            Err(e) => to_err(e),
+        },
         IpcRequest::Subscribe => IpcResponse::Ok,
     }
 }

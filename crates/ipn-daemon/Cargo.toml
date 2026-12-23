@@ -21,6 +21,9 @@ tracing-subscriber.workspace = true
 tracing-appender.workspace = true
 directories.workspace = true
 clap.workspace = true
+# The update check: one HTTPS GET of the release feed, and its JSON.
+serde_json.workspace = true
+ureq.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-service.workspace = true

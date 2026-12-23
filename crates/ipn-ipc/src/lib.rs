@@ -43,7 +43,12 @@ pub use ipn_core::admission::sas_words;
 ///
 /// v6 (0.3.4): added [`IpcRequest::ProbeRelay`], so a client can check a relay
 /// (and its token) before saving it.
-pub const PROTO_VERSION: u32 = 6;
+///
+/// v7: added the update requests ([`IpcRequest::CheckUpdate`],
+/// [`IpcRequest::StartUpdate`]) and the `Update` response, so the unprivileged
+/// tray agent can ask the daemon whether a newer release exists and have it
+/// start the platform's update job.
+pub const PROTO_VERSION: u32 = 7;
 
 /// Where the GUI and daemon rendezvous. On Windows this path is only hashed into
 /// a named-pipe name; on Unix it's the actual socket path (fixed, not `$TMPDIR`,
@@ -136,6 +141,15 @@ pub enum IpcRequest {
     /// credentials. Takes seconds, and never touches the live endpoint. Lets a
     /// client refuse to save a token the relay would reject.
     ProbeRelay { url: String, token: Option<String> },
+    /// Ask whether a newer release exists. The daemon queries the release feed
+    /// (seconds, needs the internet) and replies with [`IpcResponse::Update`], or
+    /// `Err` if the feed can't be reached.
+    CheckUpdate,
+    /// Start the platform's own update job (the one the daily schedule runs).
+    /// `Ok` means the job was started, not that the update finished: the job
+    /// restarts the daemon, so this connection drops if it installs anything.
+    /// `Err` on an install the daemon can't update, such as a system package.
+    StartUpdate,
     /// Upgrade this connection to receive pushed [`IpcEvent`]s.
     Subscribe,
 }
@@ -161,8 +175,39 @@ pub enum IpcResponse {
     /// This device's custom relay configuration, and how far it got in reaching
     /// the live endpoint (reply to `GetRelays`).
     Relays(RelayStatus),
+    /// Installed vs. latest release (reply to `CheckUpdate`).
+    Update(UpdateInfo),
     Ok,
     Err(String),
+}
+
+/// Who is responsible for updating this install.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UpdateChannel {
+    /// Installed by Nullgate's own installer, which also set up an update job
+    /// (systemd unit / scheduled task / LaunchDaemon). `StartUpdate` runs it.
+    SelfManaged,
+    /// Installed as a system package (.deb / .rpm / Arch); the package manager
+    /// updates it and `StartUpdate` is refused.
+    PackageManager,
+    /// Neither, for example a development build. `StartUpdate` is refused.
+    Unknown,
+}
+
+/// Reply to [`IpcRequest::CheckUpdate`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateInfo {
+    /// The running daemon's version, without a leading `v`.
+    pub installed: String,
+    /// The latest published release, without a leading `v`. `None` when the
+    /// release tag isn't a plain version (a pre-release, say).
+    pub latest: Option<String>,
+    /// `latest` is newer than `installed`.
+    pub available: bool,
+    pub channel: UpdateChannel,
+    /// How to update when the daemon can't do it itself, in words a user can
+    /// act on (for example the package manager command).
+    pub hint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

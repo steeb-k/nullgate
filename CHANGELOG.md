@@ -18,6 +18,12 @@ Pre-1.0; prereleases are tagged `v<version>-test<N>`.
   the `.deb` under systemd and the `.rpm` on Fedora, and builds the PKGBUILD on Arch, before any
   release is published.
 - AppStream metadata, so software centers can describe Nullgate.
+- **Check for updates, from the tray.** The tray menu has a new **Check for updates** entry that
+  says whether a newer version is out. When one is, the entry becomes **Update to** that version
+  and a click installs it, with no password prompt; on a system-package install it names the
+  package manager command instead. The tray also checks by itself once a day and tells you once
+  about each new version. The scheduled automatic updates are unchanged. `nullgate-cli
+  check-update` and `nullgate-cli update` do the same from a terminal.
 
 ### Changed
 - **`nullgatectl --update` verifies what it downloads** (Linux and macOS). The tarball is checked
