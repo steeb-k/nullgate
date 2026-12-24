@@ -5,6 +5,8 @@ Pre-1.0; prereleases are tagged `v<version>-test<N>`.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-23
+
 ### Fixed
 - **A device that restarted or updated could stay unreachable for minutes while still shown as
   online.** When a peer came back and dialed in, a device still holding its old, dead connection
