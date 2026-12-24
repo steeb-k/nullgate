@@ -11,6 +11,12 @@ Pre-1.0; prereleases are tagged `v<version>-test<N>`.
   to that peer treated each new connection as a duplicate and closed it, until the old one timed
   out. A new connection now replaces one that is too old to be the other half of a simultaneous
   dial.
+- **Every outgoing membership sync was reported as failed since 0.9.0.** After the move to iroh
+  1.7, the last step of a sync, waiting for the other device to finish, returned an error even
+  though the data had been exchanged and stored. The log filled with `sync failed ... Failed to
+  close connection`, about four a minute with two peers, and a device stopped telling its other
+  peers that new entries had arrived. Nullgate now carries a patched `iroh-docs`
+  (`vendor/iroh-docs`, one change) until upstream fixes it.
 
 ## [0.9.0] - 2026-12-23
 

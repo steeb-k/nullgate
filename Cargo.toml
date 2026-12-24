@@ -107,3 +107,8 @@ strip = true
 # debugger is unaffected.
 [profile.dev.package."*"]
 debug = false
+
+# `iroh-docs` is vendored (vendor/iroh-docs) with one patch: see vendor/README.md.
+# The 0.101.0 release reports every outgoing sync as failed on iroh 1.7.
+[patch.crates-io]
+iroh-docs = { path = "vendor/iroh-docs" }

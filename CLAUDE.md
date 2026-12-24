@@ -160,6 +160,10 @@ added.
   `nullgate-1.0.0`) for it. Upstream fixed it in 1.4.0, so there is no `[patch.crates-io]` now.
   `iroh-docs` 0.101 is the newest release and caps `iroh-blobs` at 0.103.x and `iroh-gossip` at
   0.101, but accepts any `iroh` 1.x.
+- **`iroh-docs` is vendored and patched** (`vendor/iroh-docs`, `[patch.crates-io]`): 0.101.0 on
+  iroh 1.7 reports every outgoing sync as failed at its final `read_to_end(0)`. One hunk, marked
+  `NULLGATE PATCH`; `vendor/README.md` has the reason and the re-vendoring steps. Drop it when
+  upstream fixes the call.
 - iroh 1.7's default features include `tls-ring-ml-kem`: hybrid post-quantum key exchange
   between peers, negotiated only when both ends have it.
 - A member's signing key **is** its NodeId (ed25519); the originator master key is separate.
