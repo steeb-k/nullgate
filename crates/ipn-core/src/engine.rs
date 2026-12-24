@@ -15,7 +15,7 @@ use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use arc_swap::ArcSwap;
@@ -100,6 +100,17 @@ const GOSSIP_JOIN_RETRY_MS: u64 = 15_000;
 /// state every tick (see the daemon memory-growth investigation). Generous enough
 /// for a slow relay+holepunch path on a healthy network.
 const DIAL_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How long after a mesh connection is registered a connection in the *opposite*
+/// direction can still be the other half of a simultaneous dial.
+///
+/// Each end dials a peer only while it holds no connection to it. So the peer's
+/// competing dial must have started before our connection existed, and a dial lasts
+/// at most [`DIAL_TIMEOUT`]. A connection from the peer that arrives later than that
+/// (plus slack for clocks and scheduling) means the peer no longer has the one we
+/// are holding: it restarted, or lost it without our end noticing yet. See
+/// [`resolve_duplicate`].
+const SIMULTANEOUS_DIAL_WINDOW: Duration = Duration::from_secs(DIAL_TIMEOUT.as_secs() + 10);
 
 /// Maintenance-loop cadence in [`Pace::Interactive`] — the historical 3s tick that
 /// desktop uses always and the Android app uses while it's in the foreground.
@@ -430,6 +441,11 @@ struct Inner {
     /// loop and per-connection datagram readers route without touching the async
     /// state mutex on every packet.
     conns: StdRwLock<HashMap<Id, Connection>>,
+    /// When the current `conns` entry for each peer was registered. Read and written
+    /// only while holding the `conns` write lock in `register_mesh`. Entries are not
+    /// removed with their connection: the next registration overwrites them, and the
+    /// map cannot outgrow the roster.
+    conn_since: StdMutex<HashMap<Id, Instant>>,
     /// Forwarding table (virtual IP → peer), rebuilt from the roster each tick.
     routes: StdRwLock<RouteTable>,
     /// The OS TUN interface, once routing is enabled (requires elevation).
@@ -613,6 +629,7 @@ impl Engine {
             }),
             events,
             conns: StdRwLock::new(HashMap::new()),
+            conn_since: StdMutex::new(HashMap::new()),
             routes: StdRwLock::new(RouteTable::default()),
             tun: StdRwLock::new(None),
             tun_attempted: AtomicBool::new(false),
@@ -2943,18 +2960,27 @@ async fn register_mesh(inner: &Arc<Inner>, peer: Id, conn: Connection) {
     // instead of each side keeping its own and later evicting the other's.
     let verdict = {
         let mut conns = inner.conns.write().unwrap();
+        let mut since = inner.conn_since.lock().unwrap();
+        let now = Instant::now();
         match conns.get(&peer) {
             Some(existing) if existing.stable_id() == new_id => DupVerdict::KeepExisting,
             Some(existing) => {
+                // No timestamp cannot happen (every insert below records one); if it
+                // ever did, age zero falls back to the plain tie-break.
+                let existing_age = since
+                    .get(&peer)
+                    .map_or(Duration::ZERO, |t| now.saturating_duration_since(*t));
                 let keep_new = resolve_duplicate(
                     &inner.my_id,
                     &peer,
                     existing.side(),
                     existing.close_reason().is_some(),
+                    existing_age,
                     conn.side(),
                 );
                 if keep_new {
                     let old = conns.insert(peer, conn.clone()).expect("existing was present");
+                    since.insert(peer, now);
                     DupVerdict::ReplaceOld(old)
                 } else {
                     DupVerdict::KeepExisting
@@ -2962,6 +2988,7 @@ async fn register_mesh(inner: &Arc<Inner>, peer: Id, conn: Connection) {
             }
             None => {
                 conns.insert(peer, conn.clone());
+                since.insert(peer, now);
                 DupVerdict::Fresh
             }
         }
@@ -3095,17 +3122,29 @@ async fn register_mesh(inner: &Arc<Inner>, peer: Id, conn: Connection) {
 /// orphan and tearing it down on idle-timeout — a perpetual flap.) A re-dial from the
 /// *same* initiator keeps the newer conn; an already-closed existing conn is always
 /// replaced so a peer that restarted can reconnect immediately.
+///
+/// The NodeId rule applies only to a genuine simultaneous dial, which means the
+/// existing connection is younger than [`SIMULTANEOUS_DIAL_WINDOW`]. Past that, a
+/// connection in the opposite direction proves the peer has lost the existing one,
+/// so the new one wins whatever the NodeIds. Without this, the lower NodeId kept a
+/// dead outbound connection to a restarted peer until it idled out, and closed every
+/// reconnection the peer made in the meantime as a "duplicate": minutes of a peer
+/// shown online and unreachable after each restart or update.
 fn resolve_duplicate(
     my_id: &Id,
     peer: &Id,
     existing_side: Side,
     existing_closed: bool,
+    existing_age: Duration,
     new_side: Side,
 ) -> bool {
     if existing_closed {
         return true;
     }
     if existing_side == new_side {
+        return true;
+    }
+    if existing_age > SIMULTANEOUS_DIAL_WINDOW {
         return true;
     }
     // Opposite directions = simultaneous open. Keep the connection whose initiator has
@@ -4013,7 +4052,7 @@ mod dup_tests {
         for existing in [Side::Client, Side::Server] {
             for new in [Side::Client, Side::Server] {
                 assert!(
-                    resolve_duplicate(&id(1), &id(2), existing, true, new),
+                    resolve_duplicate(&id(1), &id(2), existing, true, Duration::ZERO, new),
                     "closed existing must always be replaced"
                 );
             }
@@ -4021,11 +4060,43 @@ mod dup_tests {
     }
 
     #[test]
+    fn stale_existing_loses_to_a_reconnecting_peer() {
+        // The peer restarted. We are the lower NodeId and still hold our old outbound
+        // connection, which has not idled out yet; the peer dials in. The plain
+        // tie-break would keep our dead connection. Its age says this is no
+        // simultaneous dial, so the peer's new connection must win.
+        let (lo, hi) = (id(1), id(2));
+        let old = SIMULTANEOUS_DIAL_WINDOW + Duration::from_secs(1);
+        assert!(resolve_duplicate(&lo, &hi, Side::Client, false, old, Side::Server));
+        // And the mirror image, for whichever end holds the stale connection.
+        assert!(resolve_duplicate(&hi, &lo, Side::Server, false, old, Side::Client));
+        assert!(resolve_duplicate(&lo, &hi, Side::Server, false, old, Side::Client));
+        assert!(resolve_duplicate(&hi, &lo, Side::Client, false, old, Side::Server));
+    }
+
+    #[test]
+    fn young_existing_still_uses_the_node_id_tie_break() {
+        // Inside the window the two connections can be the halves of a simultaneous
+        // dial, and both ends must keep the lower NodeId's connection.
+        let (lo, hi) = (id(1), id(2));
+        for age in [Duration::ZERO, Duration::from_secs(5), SIMULTANEOUS_DIAL_WINDOW] {
+            assert!(!resolve_duplicate(&lo, &hi, Side::Client, false, age, Side::Server));
+            assert!(resolve_duplicate(&hi, &lo, Side::Client, false, age, Side::Server));
+        }
+    }
+
+    #[test]
+    fn simultaneous_dial_window_outlasts_a_dial() {
+        // The argument for the age rule needs the window to cover the longest dial.
+        assert!(SIMULTANEOUS_DIAL_WINDOW > DIAL_TIMEOUT);
+    }
+
+    #[test]
     fn same_direction_duplicate_prefers_newer() {
         // Re-dial from the same initiator (both inbound, or both outbound): the newer
         // connection wins.
-        assert!(resolve_duplicate(&id(1), &id(2), Side::Server, false, Side::Server));
-        assert!(resolve_duplicate(&id(1), &id(2), Side::Client, false, Side::Client));
+        assert!(resolve_duplicate(&id(1), &id(2), Side::Server, false, Duration::ZERO, Side::Server));
+        assert!(resolve_duplicate(&id(1), &id(2), Side::Client, false, Duration::ZERO, Side::Client));
     }
 
     #[test]
@@ -4040,24 +4111,24 @@ mod dup_tests {
         // --- A's side ---
         // c1 registered first, then c2 arrives: keep existing c1 (reject new c2).
         assert!(
-            !resolve_duplicate(&a, &b, Side::Client, false, Side::Server),
+            !resolve_duplicate(&a, &b, Side::Client, false, Duration::ZERO, Side::Server),
             "A: c2 (inbound) must not displace c1"
         );
         // c2 registered first, then c1 arrives: replace with new c1.
         assert!(
-            resolve_duplicate(&a, &b, Side::Server, false, Side::Client),
+            resolve_duplicate(&a, &b, Side::Server, false, Duration::ZERO, Side::Client),
             "A: c1 (outbound) must displace c2"
         );
 
         // --- B's side ---
         // c1 registered first (inbound to B), then c2 arrives: keep c1.
         assert!(
-            !resolve_duplicate(&b, &a, Side::Server, false, Side::Client),
+            !resolve_duplicate(&b, &a, Side::Server, false, Duration::ZERO, Side::Client),
             "B: c2 (outbound) must not displace c1"
         );
         // c2 registered first, then c1 arrives (inbound): replace with c1.
         assert!(
-            resolve_duplicate(&b, &a, Side::Client, false, Side::Server),
+            resolve_duplicate(&b, &a, Side::Client, false, Duration::ZERO, Side::Server),
             "B: c1 (inbound) must displace c2"
         );
     }
@@ -4070,12 +4141,12 @@ mod dup_tests {
             // The winning connection is the one initiated by `lo`. Verify each side,
             // starting from either connection as the incumbent, keeps that one.
             // A(lo) keeps the conn it initiated (Client); rejects the peer-initiated one.
-            assert!(resolve_duplicate(&lo, &hi, Side::Server, false, Side::Client));
-            assert!(!resolve_duplicate(&lo, &hi, Side::Client, false, Side::Server));
+            assert!(resolve_duplicate(&lo, &hi, Side::Server, false, Duration::ZERO, Side::Client));
+            assert!(!resolve_duplicate(&lo, &hi, Side::Client, false, Duration::ZERO, Side::Server));
             // B(hi) keeps the conn lo initiated (which is inbound/Server to B); rejects
             // the one B itself initiated.
-            assert!(resolve_duplicate(&hi, &lo, Side::Client, false, Side::Server));
-            assert!(!resolve_duplicate(&hi, &lo, Side::Server, false, Side::Client));
+            assert!(resolve_duplicate(&hi, &lo, Side::Client, false, Duration::ZERO, Side::Server));
+            assert!(!resolve_duplicate(&hi, &lo, Side::Server, false, Duration::ZERO, Side::Client));
         }
     }
 }
