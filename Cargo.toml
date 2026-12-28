@@ -66,7 +66,7 @@ subtle = "2"              # constant-time comparison
 rand = "0.10"
 
 # --- platform / fs ---
-directories = "5"
+directories = "6"
 hostname = "0.4"
 tun-rs = { version = "2", features = ["async_tokio"] }
 # OS keystore for secrets at rest (Credential Manager / Keychain / Secret Service),
