@@ -57,7 +57,7 @@ ciborium = "0.2"          # CBOR (serde)
 data-encoding = "2"       # base32 for tickets / key strings
 
 # --- crypto / hashing ---
-ed25519-dalek = { version = "2", features = ["rand_core"] }
+ed25519-dalek = { version = "3", features = ["rand_core"] }
 blake3 = "1"
 hkdf = "0.13"
 hmac = "0.13"
